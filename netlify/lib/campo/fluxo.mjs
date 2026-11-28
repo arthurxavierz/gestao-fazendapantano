@@ -357,6 +357,8 @@ async function runAgent(deps, row, contact, text, image, mctx) {
   const since = new Date(now(deps) - 3 * 3600 * 1000).toISOString()
   const history = (await store.recentConversation(row.phone, since, 12))
     .filter((m) => m.id !== row.id && (m.body || m.transcription))
+    // Mensagens do peão que chegaram depois desta ainda vão ser respondidas na vez delas.
+    .filter((m) => !(m.direction === 'in' && (m.sent_at ?? m.received_at) > (row.sent_at ?? row.received_at)))
     .map((m) => ({
       at: brDateTime(m.sent_at ?? m.received_at).split(' às ')[1],
       who: m.direction === 'in' ? contact.name : 'Assistente',
@@ -476,7 +478,9 @@ async function loadInput(deps, row) {
       path = `audio/${month}/${row.phone}/${(row.wamid ?? row.id).replace(/[^\w.-]/g, '_')}.${ext}`
       try { await store.uploadMedia(path, media.bytes, media.mime ?? 'audio/ogg') } catch (e) { console.error('Falha ao guardar o áudio', e); path = null }
     }
-    const transcription = await deps.transcribe(media.bytes, media.mime ?? row.media_mime)
+    deps.snapshot = deps.snapshot ?? await store.loadSnapshot()
+    const tags = deps.snapshot.animals.filter((a) => !['morto', 'vendido', 'abatido'].includes(a.status)).map((a) => a.number).filter(Boolean)
+    const transcription = await deps.transcribe(media.bytes, media.mime ?? row.media_mime, { tags })
     const interpretation = { ...(row.interpretation ?? {}), transcription: { model: transcription.model, confidence: transcription.confidence, doubts: transcription.doubts } }
     await store.updateMessage(row.id, { transcription: transcription.text, media_path: path, interpretation })
     row.transcription = transcription.text
@@ -602,6 +606,9 @@ export async function processPhone(deps, phone) {
   const leased = await store.acquireLease(contact.id)
   if (!leased) return { processed: 0, busy: true }
   let processed = 0
+  // Áudio lento (Gemini sobrecarregado) não pode deixar a trava vencer no meio:
+  // outra execução pegaria as mensagens seguintes fora de ordem.
+  const heartbeat = setInterval(() => { store.renewLease?.(contact.id).catch(() => {}) }, 30 * 1000)
   try {
     await store.touchContact(contact.id)
     // Repete até esvaziar: mensagens que chegarem enquanto processamos entram na fila.
@@ -612,6 +619,7 @@ export async function processPhone(deps, phone) {
       if (!list.length) break
       for (const row of list) {
         seen.add(row.id)
+        await store.renewLease?.(contact.id)
         const claimed = await store.claimMessage(row.id)
         if (!claimed) continue
         await processOne(deps, claimed, contact)
@@ -619,6 +627,7 @@ export async function processPhone(deps, phone) {
       }
     }
   } finally {
+    clearInterval(heartbeat)
     await store.releaseLease(contact.id)
   }
   return { processed }

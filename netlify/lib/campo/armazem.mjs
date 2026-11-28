@@ -81,6 +81,7 @@ export function memoryStore(state = emptyMemoryState()) {
       if (c) c.last_seen_at = nowIso()
     },
     async acquireLease() { return true },
+    async renewLease() {},
     async releaseLease() {},
     async insertMessage(row) {
       if (row.wamid && state.messages.some((m) => m.wamid === row.wamid)) {
@@ -251,7 +252,7 @@ function must({ data, error }) {
 
 export function supabaseStore(db = serviceClient()) {
   if (!db) throw new Error('Supabase não configurado (SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY).')
-  const leaseMs = 90 * 1000
+  const leaseMs = 5 * 60 * 1000
   return {
     kind: 'supabase',
     db,
@@ -295,6 +296,9 @@ export function supabaseStore(db = serviceClient()) {
       }
       return false
     },
+    async renewLease(contactId) {
+      await db.from('whatsapp_contacts').update({ processing_until: new Date(Date.now() + leaseMs).toISOString() }).eq('id', contactId)
+    },
     async releaseLease(contactId) {
       await db.from('whatsapp_contacts').update({ processing_until: null }).eq('id', contactId)
     },
@@ -333,7 +337,7 @@ export function supabaseStore(db = serviceClient()) {
         .order('sent_at', { ascending: true }).limit(20))
     },
     async recentConversation(phone, since, limit = 12) {
-      const rows = must(await db.from('whatsapp_messages').select('direction,kind,body,transcription,sent_at,received_at,simulated')
+      const rows = must(await db.from('whatsapp_messages').select('id,direction,kind,body,transcription,sent_at,received_at,simulated')
         .eq('phone', phone).gte('received_at', since).order('received_at', { ascending: false }).limit(limit))
       return rows.reverse()
     },
