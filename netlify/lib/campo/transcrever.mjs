@@ -6,6 +6,12 @@
 import { GEMINI_API_KEY } from '../shared.mjs'
 
 const MODEL = process.env.GEMINI_AUDIO_MODEL || process.env.GEMINI_MODEL || 'gemini-3.6-flash'
+// Se o modelo principal estiver sobrecarregado (503/429), tenta de novo e depois
+// passa para estes. Os apelidos "-latest" são mantidos pelo próprio Google.
+const FALLBACKS = (process.env.GEMINI_AUDIO_FALLBACKS || 'gemini-flash-latest,gemini-flash-lite-latest')
+  .split(',').map((m) => m.trim()).filter(Boolean)
+const WAITS = [0, 1500, 4000]
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const PROMPT = `Transcreva este áudio de WhatsApp de um funcionário de uma fazenda de gado de corte no Brasil.
 
@@ -32,6 +38,26 @@ export const transcriberReady = Boolean(GEMINI_API_KEY)
 
 export async function transcribeAudio(bytes, mime = 'audio/ogg') {
   if (!GEMINI_API_KEY) throw Object.assign(new Error('Transcrição não configurada (GEMINI_API_KEY).'), { permanent: true })
+  const models = [...new Set([MODEL, ...FALLBACKS])]
+  let lastError
+  for (const [index, model] of models.entries()) {
+    // O principal ganha 3 tentativas; os reservas, 1 cada.
+    for (const wait of index === 0 ? WAITS : [0]) {
+      if (wait) await sleep(wait)
+      try {
+        return await transcribeOnce(model, bytes, mime)
+      } catch (error) {
+        lastError = error
+        if (error.missingModel) break
+        if (!error.transient) throw error
+        console.warn(`Gemini ${model} indisponível, tentando de novo.`, error.message.slice(0, 120))
+      }
+    }
+  }
+  throw lastError
+}
+
+async function transcribeOnce(MODEL, bytes, mime) {
   const mimeType = String(mime).split(';')[0].trim() || 'audio/ogg'
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
     method: 'POST',
@@ -44,7 +70,7 @@ export async function transcribeAudio(bytes, mime = 'audio/ogg') {
   })
   if (!response.ok) {
     const raw = await response.text()
-    throw Object.assign(new Error(`Gemini ${response.status}: ${raw.slice(0, 300)}`), { transient: response.status === 429 || response.status >= 500 })
+    throw Object.assign(new Error(`Gemini ${response.status}: ${raw.slice(0, 300)}`), { transient: response.status === 429 || response.status >= 500, missingModel: response.status === 404 })
   }
   const payload = await response.json()
   const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text
