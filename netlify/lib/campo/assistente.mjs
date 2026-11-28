@@ -16,7 +16,9 @@ export const claudeReady = Boolean(API_KEY)
 // Sonnet 5.5 é o equilíbrio recomendado entre acerto e custo. Para testar
 // outro, troque CLAUDE_MODEL no Netlify (claude-haiku-5-5, claude-opus-5-5).
 export const CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5'
-const EFFORT = process.env.CLAUDE_EFFORT || ''
+// Esforço baixo: respostas mais rápidas. Cada lançamento continua conferido
+// pelo código e só grava depois do Confirmar. CLAUDE_EFFORT=medium no Netlify volta ao padrão.
+const EFFORT = process.env.CLAUDE_EFFORT || 'low'
 const FALLBACKS = process.env.CLAUDE_FALLBACKS !== 'off'
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 const MAX_TURNS = 8

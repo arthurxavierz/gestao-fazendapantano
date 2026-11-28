@@ -10,7 +10,8 @@ const MODEL = process.env.GEMINI_AUDIO_MODEL || process.env.GEMINI_MODEL || 'gem
 // passa para estes. Os apelidos "-latest" são mantidos pelo próprio Google.
 const FALLBACKS = (process.env.GEMINI_AUDIO_FALLBACKS || 'gemini-flash-latest,gemini-flash-lite-latest')
   .split(',').map((m) => m.trim()).filter(Boolean)
-const WAITS = [0, 1500, 4000]
+const WAITS = [0, 800]
+const ATTEMPT_TIMEOUT = Number(process.env.GEMINI_AUDIO_TIMEOUT_MS || 20000)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const PROMPT = `Transcreva este áudio de WhatsApp de um funcionário de uma fazenda de gado de corte no Brasil.
@@ -41,7 +42,7 @@ export async function transcribeAudio(bytes, mime = 'audio/ogg') {
   const models = [...new Set([MODEL, ...FALLBACKS])]
   let lastError
   for (const [index, model] of models.entries()) {
-    // O principal ganha 3 tentativas; os reservas, 1 cada.
+    // O principal ganha 2 tentativas rápidas; os reservas, 1 cada.
     for (const wait of index === 0 ? WAITS : [0]) {
       if (wait) await sleep(wait)
       try {
@@ -49,6 +50,8 @@ export async function transcribeAudio(bytes, mime = 'audio/ogg') {
       } catch (error) {
         lastError = error
         if (error.missingModel) break
+        // Tempo esgotado ou falha de rede também contam como passageiros.
+        if (['TimeoutError', 'AbortError'].includes(error.name) || error.name === 'TypeError') error.transient = true
         if (!error.transient) throw error
         console.warn(`Gemini ${model} indisponível, tentando de novo.`, error.message.slice(0, 120))
       }
@@ -66,7 +69,7 @@ async function transcribeOnce(MODEL, bytes, mime) {
       contents: [{ parts: [{ inline_data: { mime_type: mimeType, data: Buffer.from(bytes).toString('base64') } }, { text: PROMPT }] }],
       generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema }
     }),
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(ATTEMPT_TIMEOUT)
   })
   if (!response.ok) {
     const raw = await response.text()
