@@ -44,6 +44,20 @@ export default async (request) => {
     const data = await check.json().catch(() => ({}))
     return json({ app_id: appId, tamanho: raw.length, espacos_extras: raw !== secret, segredo_confere: check.status === 200, resposta: check.status === 200 ? data.name : data.error?.message })
   }
+  if (params.get('tempos') === '1') {
+    // Linha do tempo das últimas mensagens e o rastro da IA (sem textos longos).
+    const base = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '')
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+    const r = await fetch(`${base}/rest/v1/whatsapp_messages?select=direction,kind,status,sent_at,received_at,processed_at,body,transcription,interpretation&order=received_at.desc&limit=${Number(params.get('n') || 12)}`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` }
+    })
+    const rows = await r.json().catch(() => [])
+    return json(Array.isArray(rows) ? rows.map((m) => ({
+      dir: m.direction, tipo: m.kind, status: m.status, enviado: m.sent_at, chegou: m.received_at, processado: m.processed_at,
+      texto: String(m.transcription || m.body || '').slice(0, 50),
+      rastro: m.interpretation ? JSON.stringify(m.interpretation).slice(0, 900) : null
+    })) : rows)
+  }
   if (params.get('sondar') === '1') {
     // Leituras simples (só GET) para descobrir o que o token alcança.
     const w = params.get('waba') || ''
